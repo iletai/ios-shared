@@ -1,6 +1,9 @@
 # Reusable: build Release with match and upload to TestFlight.
 name: iOS TestFlight
 
+permissions:
+  contents: read
+
 on:
   workflow_call:
     inputs:
@@ -44,6 +47,11 @@ on:
         required: true
       PRIVATE_REPO_TOKEN:
         required: false
+      MICROCMS_API_KEY:
+        required: false
+      XCCONFIG_EXTRA:
+        description: Optional raw "NAME = value" lines appended to the secrets xcconfig
+        required: false
 
 jobs:
   beta:
@@ -59,6 +67,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Check environment input
         env:
           INPUT_ENVIRONMENT: ${{ inputs.environment }}
@@ -70,27 +79,33 @@ jobs:
           PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
           [ -n "$PRIVATE_REPO_TOKEN" ] || exit 0
+          echo "::add-mask::$PRIVATE_REPO_TOKEN"
           git config --global url."https://x-access-token:${PRIVATE_REPO_TOKEN}@github.com/iletai/".insteadOf "https://github.com/iletai/"
-      - uses: maxim-lobanov/setup-xcode@v1
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90  # v1.7.0
         with:
           xcode-version: ${{ inputs.xcode-version }}
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f  # v1.345.0
         with:
           ruby-version: ${{ inputs.ruby-version }}
           bundler-cache: true
-      # Values come from the caller's secrets (secrets: inherit); never echoed.
+      # Only named secrets are exposed (never toJSON(secrets)). Add a new known secret here AND under on.workflow_call.secrets.
+      # Names in `xcconfig-secrets` must match an env key below; XCCONFIG_EXTRA is a raw "NAME = value" blob for anything else.
       - name: Write secrets xcconfig
-        if: inputs.xcconfig-secrets != ''
         env:
           NAMES: ${{ inputs.xcconfig-secrets }}
           XCCONFIG_PATH: ${{ inputs.xcconfig-secrets-path }}
-          ALL_SECRETS: ${{ toJSON(secrets) }}
+          XCCONFIG_EXTRA: ${{ secrets.XCCONFIG_EXTRA }}
+          MICROCMS_API_KEY: ${{ secrets.MICROCMS_API_KEY }}
         run: |
-          ruby -rjson -e '
-            all = JSON.parse(ENV["ALL_SECRETS"])
-            lines = ENV["NAMES"].split(",").map(&:strip).filter_map { |n| v = all[n].to_s; "#{n} = #{v}" unless v.empty? }
-            File.write(ENV["XCCONFIG_PATH"], lines.join("\n") + "\n") unless lines.empty?
-            puts "Wrote #{lines.size} key(s) to #{ENV["XCCONFIG_PATH"]}"'
+          ruby -e '
+            known = %w[MICROCMS_API_KEY]
+            names = ENV["NAMES"].split(",").map(&:strip).reject(&:empty?)
+            bad = names - known
+            abort "::error::xcconfig-secrets names not supported: #{bad.join(", ")} (use the XCCONFIG_EXTRA secret)" unless bad.empty?
+            lines = names.filter_map { |n| v = ENV[n].to_s; "#{n} = #{v}" unless v.empty? }
+            lines << ENV["XCCONFIG_EXTRA"] unless ENV["XCCONFIG_EXTRA"].to_s.empty?
+            File.write(ENV["XCCONFIG_PATH"], lines.join("\n") + "\n", perm: 0o600) unless lines.empty?
+            puts "Wrote #{lines.size} entr(ies) to #{ENV["XCCONFIG_PATH"]}"'
       - name: Generate project
         if: hashFiles('project.yml') != ''
         run: |
@@ -102,7 +117,7 @@ jobs:
         env:
           INPUT_SCHEME: ${{ inputs.scheme }}
       - name: SSH for match repo
-        uses: webfactory/ssh-agent@v0.9.0
+        uses: webfactory/ssh-agent@dc588b651fe13675774614f8e6a936a468676387  # v0.9.0
         with:
           ssh-private-key: ${{ secrets.MATCH_SSH_KEY }}
       - name: Build and upload
@@ -126,3 +141,12 @@ jobs:
           path: build/*.ipa
           if-no-files-found: error
           retention-days: 14
+      # Runners are ephemeral, but drop signing/secret material anyway (e.g. self-hosted reuse).
+      - name: Cleanup
+        if: always()
+        env:
+          XCCONFIG_PATH: ${{ inputs.xcconfig-secrets-path }}
+        run: |
+          rm -f "$XCCONFIG_PATH"
+          security delete-keychain ci_keychain 2>/dev/null || true
+          git config --global --name-only --get-regexp '^url\..*x-access-token.*\.insteadof$' 2>/dev/null | while read -r k; do git config --global --unset-all "$k"; done || true
