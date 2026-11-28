@@ -48,11 +48,8 @@ jobs:
           PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
           [ -n "$PRIVATE_REPO_TOKEN" ] || exit 0
-          # Scoped HTTP header instead of a token in the remote URL, so it never lands in .git/config or package state.
           echo "::add-mask::$PRIVATE_REPO_TOKEN"
-          basic=$(printf 'x-access-token:%s' "$PRIVATE_REPO_TOKEN" | base64 | tr -d '\n')
-          echo "::add-mask::$basic"
-          git config --global http.https://github.com/iletai/.extraheader "AUTHORIZATION: basic $basic"
+          git config --global url."https://x-access-token:${PRIVATE_REPO_TOKEN}@github.com/iletai/".insteadOf "https://github.com/iletai/"
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90  # v1.7.0
         with:
           xcode-version: ${{ inputs.xcode-version }}
@@ -116,3 +113,6 @@ jobs:
             !fastlane/test_output/raw.log
             !fastlane/test_output/**/*.xcresult
           retention-days: 7
+      - name: Cleanup
+        if: always()
+        run: git config --global --name-only --get-regexp '^url\..*x-access-token.*\.insteadof$' 2>/dev/null | while read -r k; do git config --global --unset-all "$k"; done || true
