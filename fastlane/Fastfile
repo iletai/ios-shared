@@ -270,7 +270,7 @@ platform :ios do
     }.reject { |_, v| v.to_s.empty? }
     rating = ENV["APP_RATING_CONFIG_PATH"].to_s.empty? ? nil : ENV["APP_RATING_CONFIG_PATH"]
     # Phased release only applies to updates: skip it on a first release (no live version). phased_release:false opts out.
-    app = Spaceship::ConnectAPI::App.find(ENV.fetch("APP_IDENTIFIER"))
+    app = Spaceship::ConnectAPI::App.find(ENV.fetch("APP_IDENTIFIER")) or UI.user_error!("no ASC app for #{ENV["APP_IDENTIFIER"]}")
     phased = options[:phased_release].to_s != "false" && !app.get_live_app_store_version.nil?
 
     upload_to_app_store(
@@ -283,7 +283,7 @@ platform :ios do
       submit_for_review: options[:submit].to_s == "true",
       automatic_release: options[:automatic_release].to_s == "true",
       phased_release: phased,
-      submission_information: { add_id_info_uses_idfa: false, content_rights_contains_third_party_content: false }
+      submission_information: { add_id_info_uses_idfa: false, content_rights_contains_third_party_content: ENV["CONTENT_RIGHTS_THIRD_PARTY"] == "true" }
     )
   end
 end
