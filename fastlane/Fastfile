@@ -254,7 +254,7 @@ platform :ios do
     end
   end
 
-  desc "Build, upload binary + metadata; submit:true submits for review, skip_build:true submits the latest processed build"
+  desc "Build, upload binary + metadata; submit:true submits for review, skip_build:true submits the latest processed build; phased_release:false skips the 7-day phased rollout (on by default for updates)"
   lane :release do |options|
     require_prod!("release")
     api_key = asc_api_key
@@ -269,6 +269,9 @@ platform :ios do
       notes: ENV["APP_REVIEW_NOTES"]
     }.reject { |_, v| v.to_s.empty? }
     rating = ENV["APP_RATING_CONFIG_PATH"].to_s.empty? ? nil : ENV["APP_RATING_CONFIG_PATH"]
+    # Phased release only applies to updates: skip it on a first release (no live version). phased_release:false opts out.
+    app = Spaceship::ConnectAPI::App.find(ENV.fetch("APP_IDENTIFIER"))
+    phased = options[:phased_release].to_s != "false" && !app.get_live_app_store_version.nil?
 
     upload_to_app_store(
       **deliver_base(api_key),
@@ -279,7 +282,8 @@ platform :ios do
       app_rating_config_path: rating,
       submit_for_review: options[:submit].to_s == "true",
       automatic_release: options[:automatic_release].to_s == "true",
-      submission_information: { add_id_info_uses_idfa: false }
+      phased_release: phased,
+      submission_information: { add_id_info_uses_idfa: false, content_rights_contains_third_party_content: false }
     )
   end
 end
